@@ -1,0 +1,41 @@
+name: Test and Deploy
+on:
+  push:
+    branches: [main]
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - run: python3 -m unittest -v
+
+  deploy:
+    needs: test
+    runs-on: ubuntu-latest
+    env:
+      HOST: ${{ secrets.EC2_USER }}@${{ secrets.EC2_HOST }}
+    steps:
+      - uses: actions/checkout@v4
+      - name: Set up SSH
+        env:
+          KEY: ${{ secrets.EC2_SSH_KEY }}
+          KNOWN: ${{ secrets.EC2_KNOWN_HOSTS }}
+        run: |
+          mkdir -p ~/.ssh
+          echo "$KEY" > ~/.ssh/id_ed25519
+          echo "$KNOWN" > ~/.ssh/known_hosts
+          chmod 600 ~/.ssh/id_ed25519
+      - name: Copy files
+        run: |
+          ssh "$HOST" "mkdir -p ~/api"
+          scp app.py Dockerfile "$HOST:~/api/"
+      - name: Build, run and check health
+        run: |
+          ssh "$HOST" 'set -e
+            cd ~/api
+            docker build -t api .
+            docker rm -f api 2>/dev/null || true
+            docker run -d --name api --restart unless-stopped -p 8000:8000 api
+            sleep 5
+            curl --fail http://localhost:8000/health'
